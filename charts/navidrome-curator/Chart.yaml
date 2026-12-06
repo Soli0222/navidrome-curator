@@ -4,5 +4,5 @@ description: Copy selected albums from a music archive into a music server libra
 type: application
 sources:
   - https://github.com/Soli0222/navidrome-curator
-version: 0.1.1
+version: 0.1.2
 appVersion: 1.1.1
