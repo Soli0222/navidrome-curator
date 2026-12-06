@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.1](https://github.com/Soli0222/navidrome-curator/compare/v1.1.0...v1.1.1) (2026-12-05)
+
+
+### バグ修正・依存関係の更新
+
+* **deps:** update docker deluan/navidrome to v0.65.0 ([#31](https://github.com/Soli0222/navidrome-curator/issues/31)) ([dcc1fb5](https://github.com/Soli0222/navidrome-curator/commit/dcc1fb5d6618cd2ac73e2ffbf73993ff03a095c0))
+* **deps:** update go modernc.org/sqlite to v1.64.0 ([#34](https://github.com/Soli0222/navidrome-curator/issues/34)) ([a0160fc](https://github.com/Soli0222/navidrome-curator/commit/a0160fc0ef40dc0607f24f7fd05e365b110b26ef))
+* **deps:** update node.js to v26.14.0 ([#35](https://github.com/Soli0222/navidrome-curator/issues/35)) ([675cea9](https://github.com/Soli0222/navidrome-curator/commit/675cea92216569f9b28c171b2c1b932192260b93))
+
 ## [1.1.0](https://github.com/Soli0222/navidrome-curator/compare/v1.0.0...v1.1.0) (2026-11-27)
 
 
