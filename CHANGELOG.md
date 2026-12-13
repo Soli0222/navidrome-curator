@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.2](https://github.com/Soli0222/navidrome-curator/compare/v1.1.1...v1.1.2) (2026-12-11)
+
+
+### バグ修正・依存関係の更新
+
+* **deps:** update go golang.org/x/image to v0.49.0 ([#40](https://github.com/Soli0222/navidrome-curator/issues/40)) ([fd9a9ea](https://github.com/Soli0222/navidrome-curator/commit/fd9a9eadb587ba50f15fc5550017163902eb6a17))
+* **deps:** update golang version to v1.27.5 ([#39](https://github.com/Soli0222/navidrome-curator/issues/39)) ([712eb27](https://github.com/Soli0222/navidrome-curator/commit/712eb273d9d3220ac42a5329c5f547780dbfff00))
+* **deps:** update node.js to v26.15.0 ([#42](https://github.com/Soli0222/navidrome-curator/issues/42)) ([3dc45a7](https://github.com/Soli0222/navidrome-curator/commit/3dc45a71b028417f7f4432f29929b3f1ef6ebf8d))
+
 ## [1.1.1](https://github.com/Soli0222/navidrome-curator/compare/v1.1.0...v1.1.1) (2026-12-05)
 
 
