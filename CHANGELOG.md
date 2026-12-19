@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.3](https://github.com/Soli0222/navidrome-curator/compare/v1.1.2...v1.1.3) (2026-12-19)
+
+
+### バグ修正・依存関係の更新
+
+* **deps:** update node.js to v26.15.1 ([#44](https://github.com/Soli0222/navidrome-curator/issues/44)) ([16f8214](https://github.com/Soli0222/navidrome-curator/commit/16f821494cb233b335fb986cbfb467ebe0b2d981))
+
 ## [1.1.2](https://github.com/Soli0222/navidrome-curator/compare/v1.1.1...v1.1.2) (2026-12-11)
 
 
