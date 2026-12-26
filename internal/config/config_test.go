@@ -59,7 +59,17 @@ func TestValidConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
-	// 既定値
+	assertConfigDefaults(t, c)
+	// 存在しない library と作業領域は作る。
+	for _, p := range []string{"library/shared", "library/alice", "library/bob", "library/.curator"} {
+		if fi, err := os.Stat(filepath.Join(dir, p)); err != nil || !fi.IsDir() {
+			t.Errorf("%s was not created: %v", p, err)
+		}
+	}
+}
+
+func assertConfigDefaults(t *testing.T, c *Config) {
+	t.Helper()
 	if c.Index.RefreshInterval.D() != 6*time.Hour || c.Copy.Concurrency != 1 || c.Copy.FreeSpaceMargin != 5<<30 ||
 		c.Copy.FileMode != 0o644 || c.Copy.DirMode != 0o755 || c.Trash.Retention.D() != 168*time.Hour ||
 		c.Jobs.HistoryLimit != 500 || c.Notify.Webhook.Debounce.D() != 30*time.Second || !*c.ExcludeDotDirectories {
@@ -67,12 +77,6 @@ func TestValidConfig(t *testing.T) {
 	}
 	if len(c.AudioExtensions) != 14 || len(c.Exclude) != 8 {
 		t.Errorf("default lists: %v %v", c.AudioExtensions, c.Exclude)
-	}
-	// 存在しない library と作業領域は作る。
-	for _, p := range []string{"library/shared", "library/alice", "library/bob", "library/.curator"} {
-		if fi, err := os.Stat(filepath.Join(dir, p)); err != nil || !fi.IsDir() {
-			t.Errorf("%s was not created: %v", p, err)
-		}
 	}
 }
 

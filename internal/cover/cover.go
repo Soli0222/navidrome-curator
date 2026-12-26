@@ -15,7 +15,7 @@ import (
 	"image"
 	_ "image/gif" // 画像の形式を登録する。
 	"image/jpeg"
-	_ "image/png"
+	_ "image/png" // PNG を image.Decode で読み込めるようにする。
 	"io"
 	"io/fs"
 	"log/slog"
@@ -28,7 +28,7 @@ import (
 	"time"
 
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp"
+	_ "golang.org/x/image/webp" // WebP を image.Decode で読み込めるようにする。
 
 	"github.com/Soli0222/navidrome-curator/internal/pathutil"
 	"github.com/Soli0222/navidrome-curator/internal/scan"
@@ -149,25 +149,31 @@ func (s *Service) Thumbnail(ctx context.Context, root, rel string, size int) (st
 	if err != nil {
 		return "", "", fmt.Errorf("decode %s: %w", c.path, err)
 	}
-	thumb := resize(img, size)
+	if err := s.writeThumbnail(out, resize(img, size)); err != nil {
+		return "", "", err
+	}
+	return out, key, nil
+}
+
+func (s *Service) writeThumbnail(out string, thumb image.Image) error {
 	tmp, err := os.CreateTemp(s.cacheDir, ".tmp-*")
 	if err != nil {
-		return "", "", err
+		return err
 	}
 	if err := jpeg.Encode(tmp, thumb, &jpeg.Options{Quality: 85}); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
-		return "", "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmp.Name())
-		return "", "", err
+		return err
 	}
 	if err := os.Rename(tmp.Name(), out); err != nil {
 		_ = os.Remove(tmp.Name())
-		return "", "", err
+		return err
 	}
-	return out, key, nil
+	return nil
 }
 
 func (s *Service) read(c candidate) ([]byte, error) {

@@ -172,6 +172,10 @@ func (c *Config) applyDefaults() {
 	if c.WorkDir == "" && c.LibraryRoot != "" {
 		c.WorkDir = filepath.Join(c.LibraryRoot, ".curator")
 	}
+	c.applyServiceDefaults()
+}
+
+func (c *Config) applyServiceDefaults() {
 	if c.Index.RefreshInterval == 0 {
 		c.Index.RefreshInterval = Duration(6 * time.Hour)
 	}
@@ -214,6 +218,17 @@ func (c *Config) check() error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
+	c.checkRoots(add)
+	libs := c.checkLibraries(add)
+	c.checkSources(libs, add)
+	c.checkLibraryPaths(add)
+	c.checkSourcePaths(add)
+	c.checkValues(add)
+	c.checkAuth(add)
+	return errors.Join(errs...)
+}
+
+func (c *Config) checkRoots(add func(string, ...any)) {
 	if len(c.Sources) == 0 {
 		add("sources: at least one source is required")
 	}
@@ -228,7 +243,9 @@ func (c *Config) check() error {
 	}
 	c.LibraryRoot = filepath.Clean(c.LibraryRoot)
 	c.WorkDir = filepath.Clean(c.WorkDir)
+}
 
+func (c *Config) checkLibraries(add func(string, ...any)) map[string]bool {
 	libs := map[string]bool{}
 	for i := range c.Libraries {
 		l := &c.Libraries[i]
@@ -245,6 +262,10 @@ func (c *Config) check() error {
 		}
 		l.Path = filepath.Clean(l.Path)
 	}
+	return libs
+}
+
+func (c *Config) checkSources(libs map[string]bool, add func(string, ...any)) {
 	srcs := map[string]bool{}
 	for i := range c.Sources {
 		s := &c.Sources[i]
@@ -278,7 +299,9 @@ func (c *Config) check() error {
 			}
 		}
 	}
+}
 
+func (c *Config) checkLibraryPaths(add func(string, ...any)) {
 	// パスの重なり。字句で比べる。
 	if filepath.IsAbs(c.LibraryRoot) && filepath.IsAbs(c.WorkDir) {
 		if !pathutil.StrictlyWithin(c.LibraryRoot, c.WorkDir) {
@@ -306,6 +329,9 @@ func (c *Config) check() error {
 			}
 		}
 	}
+}
+
+func (c *Config) checkSourcePaths(add func(string, ...any)) {
 	for _, s := range c.Sources {
 		if !filepath.IsAbs(s.Path) {
 			continue
@@ -319,7 +345,9 @@ func (c *Config) check() error {
 			add("sources.%s: path %q overlaps workDir %q", s.Name, s.Path, c.WorkDir)
 		}
 	}
+}
 
+func (c *Config) checkValues(add func(string, ...any)) {
 	if c.Copy.Concurrency < 1 {
 		add("copy.concurrency: must be at least 1")
 	}
@@ -337,7 +365,9 @@ func (c *Config) check() error {
 			add("exclude: invalid pattern %q: %v", p, err)
 		}
 	}
+}
 
+func (c *Config) checkAuth(add func(string, ...any)) {
 	switch c.Auth.Mode {
 	case AuthNone:
 	case AuthBasic:
@@ -360,8 +390,6 @@ func (c *Config) check() error {
 	default:
 		add("auth.mode: must be none, basic or header: %q", c.Auth.Mode)
 	}
-
-	return errors.Join(errs...)
 }
 
 func parsePrefix(s string) (netip.Prefix, error) {

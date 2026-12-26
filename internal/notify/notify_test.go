@@ -18,7 +18,7 @@ func TestBatchesEventsWithinDebounce(t *testing.T) {
 		mu       sync.Mutex
 		payloads []Payload
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var p Payload
 		_ = json.NewDecoder(r.Body).Decode(&p)
 		mu.Lock()
@@ -61,7 +61,7 @@ func TestFailureIsCounted(t *testing.T) {
 	}
 }
 
-func TestDisabledWithoutURL(t *testing.T) {
+func TestDisabledWithoutURL(_ *testing.T) {
 	n := New(context.Background(), "", time.Second, time.Second, nil, nil)
 	n.Add(Event{JobID: "a"}) // nil でも呼べる
 	n.Flush()

@@ -263,6 +263,25 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		resp.State = s.albumState(src.Name, rel, resp.IsAlbum, active)
 	}
 
+	dirs := s.browseDirs(src, rel, entries)
+	s.addDirectoryAlbumInfo(r.Context(), src, rel, dirs, active)
+	resp.Dirs = dirs
+
+	// ファイルの一覧とサイズは、ここで読む。
+	for _, e := range entries {
+		if e.IsDir {
+			continue
+		}
+		fe := fileEntry{Name: e.Name, Audio: s.Rules.IsAudio(e.Name)}
+		if fi, err := os.Lstat(pathutil.Join(pathutil.Join(src.Path, rel), e.Name)); err == nil {
+			fe.Size = fi.Size()
+		}
+		resp.Files = append(resp.Files, fe)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) browseDirs(src *config.Source, rel string, entries []scan.Entry) []dirEntry {
 	// 子のディレクトリがアルバムかは、索引にあればそれを使い、なければ読む。
 	var (
 		mu  sync.Mutex
@@ -298,6 +317,10 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	wg.Wait()
+	return dirs
+}
+
+func (s *Server) addDirectoryAlbumInfo(ctx context.Context, src *config.Source, rel string, dirs []dirEntry, active map[jobs.ActiveKey]jobs.Job) {
 	for i := range dirs {
 		d := &dirs[i]
 		d.State = s.albumState(src.Name, d.Path, d.IsAlbum, active)
@@ -314,7 +337,7 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 		}
 		if !ok {
 			var err error
-			if albums, err = s.Rules.FindAlbums(r.Context(), src.Path, d.Path); err != nil {
+			if albums, err = s.Rules.FindAlbums(ctx, src.Path, d.Path); err != nil {
 				continue
 			}
 		}
@@ -325,20 +348,6 @@ func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	resp.Dirs = dirs
-
-	// ファイルの一覧とサイズは、ここで読む。
-	for _, e := range entries {
-		if e.IsDir {
-			continue
-		}
-		fe := fileEntry{Name: e.Name, Audio: s.Rules.IsAudio(e.Name)}
-		if fi, err := os.Lstat(pathutil.Join(pathutil.Join(src.Path, rel), e.Name)); err == nil {
-			fe.Size = fi.Size()
-		}
-		resp.Files = append(resp.Files, fe)
-	}
-	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- source と library の比較 ---
@@ -573,13 +582,8 @@ func (s *Server) createJobsFor(ctx context.Context, it jobItem, libs []string) [
 	if len(targets) == 0 {
 		return errResult(rel, "no_library", "no library selected and the source has no defaultLibraries")
 	}
-	for _, l := range targets {
-		if _, ok := s.Config.LibraryByName(l); !ok {
-			return errResult(rel, "unknown_library", l)
-		}
-		if !src.Allowed(l) {
-			return errResult(rel, "library_not_allowed", l)
-		}
+	if code, library := s.invalidTargetLibrary(src, targets); code != "" {
+		return errResult(rel, code, library)
 	}
 	albums, code, err := s.expandAlbums(ctx, src, rel)
 	if err != nil {
@@ -605,6 +609,18 @@ func (s *Server) createJobsFor(ctx context.Context, it jobItem, libs []string) [
 		}
 	}
 	return out
+}
+
+func (s *Server) invalidTargetLibrary(src *config.Source, targets []string) (string, string) {
+	for _, l := range targets {
+		if _, ok := s.Config.LibraryByName(l); !ok {
+			return "unknown_library", l
+		}
+		if !src.Allowed(l) {
+			return "library_not_allowed", l
+		}
+	}
+	return "", ""
 }
 
 func dedupe(v []string) []string {
@@ -742,28 +758,14 @@ func (s *Server) checkBulkLine(ctx context.Context, n int, line string) bulkRow 
 		return row
 	}
 	row.Path, row.Ref = rel, encodeRef(rel)
-	if len(fields) == 3 && strings.TrimSpace(fields[2]) != "" {
-		for l := range strings.SplitSeq(fields[2], ",") {
-			if l = strings.TrimSpace(l); l != "" {
-				row.Libraries = append(row.Libraries, l)
-			}
-		}
-	} else {
-		row.Libraries = nonNil(append([]string(nil), src.DefaultLibraries...))
-	}
+	row.Libraries = bulkLibraries(fields, src.DefaultLibraries)
 	if len(row.Libraries) == 0 {
 		row.Error = "no_library"
 		return row
 	}
-	for _, l := range row.Libraries {
-		if _, ok := s.Config.LibraryByName(l); !ok {
-			row.Error, row.Message = "unknown_library", l
-			return row
-		}
-		if !src.Allowed(l) {
-			row.Error, row.Message = "library_not_allowed", l
-			return row
-		}
+	if code, library := s.invalidTargetLibrary(src, row.Libraries); code != "" {
+		row.Error, row.Message = code, library
+		return row
 	}
 	albums, code, err := s.expandAlbums(ctx, src, rel)
 	if err != nil {
@@ -784,6 +786,19 @@ func (s *Server) checkBulkLine(ctx context.Context, n int, line string) bulkRow 
 		row.Present = nonNil(s.Libs.PresentIn(rel))
 	}
 	return row
+}
+
+func bulkLibraries(fields, defaults []string) []string {
+	if len(fields) != 3 || strings.TrimSpace(fields[2]) == "" {
+		return nonNil(append([]string(nil), defaults...))
+	}
+	libraries := []string{}
+	for l := range strings.SplitSeq(fields[2], ",") {
+		if l = strings.TrimSpace(l); l != "" {
+			libraries = append(libraries, l)
+		}
+	}
+	return libraries
 }
 
 // --- library ---

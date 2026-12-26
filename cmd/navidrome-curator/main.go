@@ -73,7 +73,10 @@ func run(log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	return serve(ctx, cfg, log)
+}
 
+func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	rules, err := scan.NewRules(cfg.AudioExtensions, cfg.Exclude, *cfg.ExcludeDotDirectories)
 	if err != nil {
 		return err
@@ -91,40 +94,14 @@ func run(log *slog.Logger) error {
 		return fmt.Errorf("cover cache: %w", err)
 	}
 
-	var srcs []index.Source
-	srcPaths := map[string]string{}
-	for _, s := range cfg.Sources {
-		srcs = append(srcs, index.Source{Name: s.Name, Path: s.Path})
-		srcPaths[s.Name] = s.Path
-		m.SourceUp.WithLabelValues(s.Name).Set(0)
-	}
-	idx := index.New(srcs, rules, log, index.Hooks{OnBuilt: func(source string, ok bool, at time.Time) {
-		if ok {
-			m.SourceUp.WithLabelValues(source).Set(1)
-			m.IndexLastSuccess.WithLabelValues(source).Set(float64(at.Unix()))
-		} else {
-			m.SourceUp.WithLabelValues(source).Set(0)
-		}
-	}})
+	idx, srcPaths := newSourceIndex(cfg, rules, log, m)
 
 	var libs []library.Library
 	for _, l := range cfg.Libraries {
 		libs = append(libs, library.Library{Name: l.Name, Path: l.Path})
 	}
 	lm := library.New(libs, rules, tr, dirMode, log)
-	lm.OnScanned(func(sums map[string]*library.Summary) {
-		for name, s := range sums {
-			if s.Err != nil {
-				continue
-			}
-			m.LibraryBytes.WithLabelValues(name).Set(float64(s.Bytes))
-			m.LibraryAlbums.WithLabelValues(name).Set(float64(len(s.Albums)))
-		}
-		m.TrashBytes.Set(float64(tr.Bytes()))
-		if u, err := scan.Statfs(cfg.LibraryRoot); err == nil {
-			m.FilesystemFree.Set(float64(u.Free))
-		}
-	})
+	reportLibraryScans(lm, cfg, tr, m)
 
 	store, err := jobs.OpenStore(cfg.StatePath())
 	if err != nil {
@@ -207,4 +184,39 @@ func run(log *slog.Logger) error {
 	jm.Wait()
 	notifier.Flush()
 	return nil
+}
+
+func newSourceIndex(cfg *config.Config, rules *scan.Rules, log *slog.Logger, m *metrics.Metrics) (*index.Manager, map[string]string) {
+	var srcs []index.Source
+	srcPaths := map[string]string{}
+	for _, s := range cfg.Sources {
+		srcs = append(srcs, index.Source{Name: s.Name, Path: s.Path})
+		srcPaths[s.Name] = s.Path
+		m.SourceUp.WithLabelValues(s.Name).Set(0)
+	}
+	idx := index.New(srcs, rules, log, index.Hooks{OnBuilt: func(source string, ok bool, at time.Time) {
+		if ok {
+			m.SourceUp.WithLabelValues(source).Set(1)
+			m.IndexLastSuccess.WithLabelValues(source).Set(float64(at.Unix()))
+		} else {
+			m.SourceUp.WithLabelValues(source).Set(0)
+		}
+	}})
+	return idx, srcPaths
+}
+
+func reportLibraryScans(lm *library.Manager, cfg *config.Config, tr *trash.Trash, m *metrics.Metrics) {
+	lm.OnScanned(func(sums map[string]*library.Summary) {
+		for name, s := range sums {
+			if s.Err != nil {
+				continue
+			}
+			m.LibraryBytes.WithLabelValues(name).Set(float64(s.Bytes))
+			m.LibraryAlbums.WithLabelValues(name).Set(float64(len(s.Albums)))
+		}
+		m.TrashBytes.Set(float64(tr.Bytes()))
+		if u, err := scan.Statfs(cfg.LibraryRoot); err == nil {
+			m.FilesystemFree.Set(float64(u.Free))
+		}
+	})
 }
