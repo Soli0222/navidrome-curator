@@ -18,7 +18,6 @@ jobs:
       contents: write
       pull-requests: write
       packages: write
-    uses: Soli0222/shared-workflows/.github/workflows/release-pipeline.yaml@v1.4.0
-    secrets: inherit
+    uses: Soli0222/shared-workflows/.github/workflows/release-pipeline.yaml@v2.0.0
     with:
       api-versions: monitoring.coreos.com/v1
