@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.4](https://github.com/Soli0222/navidrome-curator/compare/v1.1.3...v1.1.4) (2026-12-26)
+
+
+### バグ修正・依存関係の更新
+
+* **deps:** update docker deluan/navidrome to v0.66.0 ([#48](https://github.com/Soli0222/navidrome-curator/issues/48)) ([77f2a8b](https://github.com/Soli0222/navidrome-curator/commit/77f2a8b507ca13f789a33a31135171cef9cbb263))
+
 ## [1.1.3](https://github.com/Soli0222/navidrome-curator/compare/v1.1.2...v1.1.3) (2026-12-19)
 
 
