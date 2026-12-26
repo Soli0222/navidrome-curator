@@ -2,8 +2,7 @@ name: Test
 
 on:
   push:
-    branches:
-      - '*'
+    branches: [main]
   pull_request:
     branches:
       - '*'
@@ -30,6 +29,9 @@ jobs:
       - name: Verify dependencies
         run: go mod verify
 
+      - name: Check module files are tidy
+        run: go mod tidy -diff
+
       - name: Run go vet
         run: go vet ./...
 
@@ -50,6 +52,8 @@ jobs:
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16.0
 
   # 画面はビルドせずに embed するので、構文の誤りだけはここで止める。
   ui-check:
@@ -138,3 +142,15 @@ jobs:
 
       - name: Build binary
         run: CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o navidrome-curator ./cmd/navidrome-curator
+
+  required:
+    name: CI required
+    if: always()
+    needs: [test, lint, ui-check, go-version-guard, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all CI jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$RESULTS"
