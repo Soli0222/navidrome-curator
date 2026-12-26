@@ -80,6 +80,12 @@ func TestDeleteAndRestore(t *testing.T) {
 		t.Fatalf("trash must be empty after restore: %+v", list)
 	}
 
+}
+
+func TestRestoreConflictAndMissingAlbum(t *testing.T) {
+	m, _, lib := setup(t)
+	put(t, lib, "Other/Album")
+
 	// 戻す先にすでにあれば失敗する。
 	e2, err := m.Delete("shared", "Other/Album")
 	if err != nil {

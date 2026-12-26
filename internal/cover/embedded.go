@@ -147,6 +147,10 @@ func id3Picture(f *os.File, header []byte) ([]byte, error) {
 			pos = int(binary.BigEndian.Uint32(tag[:4])) + 4
 		}
 	}
+	return findID3Picture(tag, pos, major)
+}
+
+func findID3Picture(tag []byte, pos int, major byte) ([]byte, error) {
 	var best []byte
 	for pos+10 <= len(tag) {
 		id := string(tag[pos : pos+4])
@@ -218,59 +222,59 @@ func parseAPIC(b []byte) (byte, []byte) {
 func mp4Picture(f *os.File, size int64) ([]byte, error) {
 	path := []string{"moov", "udta", "meta", "ilst", "covr", "data"}
 	start, end := int64(0), size
-	for depth, want := range path {
-		found := false
-		pos := start
-		for pos+8 <= end {
-			var h [8]byte
-			if _, err := f.ReadAt(h[:], pos); err != nil {
-				return nil, err
-			}
-			n := int64(binary.BigEndian.Uint32(h[:4]))
-			typ := string(h[4:8])
-			hdr := int64(8)
-			switch n {
-			case 1:
-				var ext [8]byte
-				if _, err := f.ReadAt(ext[:], pos+8); err != nil {
-					return nil, err
-				}
-				n = int64(binary.BigEndian.Uint64(ext[:]))
-				hdr = 16
-			case 0:
-				n = end - pos
-			}
-			if n < hdr || pos+n > end {
-				return nil, errNoPicture
-			}
-			if typ == want {
-				start, end = pos+hdr, pos+n
-				if want == "meta" {
-					// meta は version と flags の4バイトを持つ。
-					start += 4
-				}
-				found = true
-				break
-			}
-			pos += n
+	for _, want := range path {
+		var err error
+		start, end, err = findMP4Box(f, start, end, want)
+		if err != nil {
+			return nil, err
 		}
-		if !found {
-			return nil, errNoPicture
-		}
-		if depth == len(path)-1 {
-			// data は種類とロケールの8バイトのあとに画像が続く。
-			n := end - start - 8
-			if n <= 0 || n > maxTagBytes {
-				return nil, errNoPicture
-			}
-			buf := make([]byte, n)
-			if _, err := f.ReadAt(buf, start+8); err != nil {
-				return nil, err
-			}
-			return buf, nil
+		if want == "meta" {
+			// meta は version と flags の4バイトを持つ。
+			start += 4
 		}
 	}
-	return nil, errNoPicture
+	// data は種類とロケールの8バイトのあとに画像が続く。
+	n := end - start - 8
+	if n <= 0 || n > maxTagBytes {
+		return nil, errNoPicture
+	}
+	buf := make([]byte, n)
+	if _, err := f.ReadAt(buf, start+8); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+func findMP4Box(f *os.File, start, end int64, want string) (int64, int64, error) {
+	pos := start
+	for pos+8 <= end {
+		var h [8]byte
+		if _, err := f.ReadAt(h[:], pos); err != nil {
+			return 0, 0, err
+		}
+		n := int64(binary.BigEndian.Uint32(h[:4]))
+		typ := string(h[4:8])
+		hdr := int64(8)
+		switch n {
+		case 1:
+			var ext [8]byte
+			if _, err := f.ReadAt(ext[:], pos+8); err != nil {
+				return 0, 0, err
+			}
+			n = int64(binary.BigEndian.Uint64(ext[:]))
+			hdr = 16
+		case 0:
+			n = end - pos
+		}
+		if n < hdr || pos+n > end {
+			return 0, 0, errNoPicture
+		}
+		if typ == want {
+			return pos + hdr, pos + n, nil
+		}
+		pos += n
+	}
+	return 0, 0, errNoPicture
 }
 
 // isImageName は画像ファイルの名前かを返す。

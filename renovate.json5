@@ -3,6 +3,7 @@
   extends: [
     'config:recommended',
     ':dependencyDashboard',
+    'github>Soli0222/repo-baseline',
   ],
   timezone: 'Asia/Tokyo',
   rangeStrategy: 'bump',

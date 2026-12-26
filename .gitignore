@@ -9,4 +9,9 @@ dist/
 /dev/library/
 
 .DS_Store
-.env
+.env*
+!.env.example
+!.env.*.example
+coverage/
+.idea/
+.vscode/

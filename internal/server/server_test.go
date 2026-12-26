@@ -210,7 +210,7 @@ func TestBulkCheck(t *testing.T) {
 	}
 }
 
-func TestCoverAndGroupedAlbums(t *testing.T) {
+func TestCoverResponses(t *testing.T) {
 	ts := newTestServer(t, config.Auth{Mode: config.AuthNone})
 	var b bytes.Buffer
 	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 500, 500))); err != nil {
@@ -252,6 +252,19 @@ func TestCoverAndGroupedAlbums(t *testing.T) {
 	}
 	if r, _ := ts.do(t, "GET", "/api/cover?source=music&path=../x", "", nil); r.StatusCode != http.StatusBadRequest {
 		t.Fatalf("traversal: %d", r.StatusCode)
+	}
+}
+
+func TestBrowseGroupedAlbums(t *testing.T) {
+	ts := newTestServer(t, config.Auth{Mode: config.AuthNone})
+	for _, d := range []string{"Disc 1", "Disc 2"} {
+		p := filepath.Join(ts.source, "Artist", "Box", d)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "01.flac"), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	_, out := ts.do(t, "GET", "/api/browse?source=music&path=Artist", "", nil)

@@ -231,7 +231,7 @@ func TestFailureLeavesNoStagingAndNoPartialAlbum(t *testing.T) {
 	sampleAlbum(t, e)
 	dst := filepath.Join(e.libs["shared"], album)
 	copied := 0
-	e.m.afterFile = func(j *Job, rel string) error {
+	e.m.afterFile = func(*Job, string) error {
 		copied++
 		// コピーの途中で、library に途中の状態が出ていないこと。
 		if _, err := os.Lstat(dst); !os.IsNotExist(err) {
@@ -364,7 +364,7 @@ func TestCancelRunningJob(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	e.m.afterFile = func(j *Job, rel string) error {
+	e.m.afterFile = func(*Job, string) error {
 		once.Do(func() { close(started) })
 		<-release
 		return nil
