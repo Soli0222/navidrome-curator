@@ -17,8 +17,9 @@ jobs:
       contents: write
       pull-requests: write
       packages: write
-    uses: Soli0222/shared-workflows/.github/workflows/release-retry.yaml@v1.4.0
+    uses: Soli0222/shared-workflows/.github/workflows/release-retry.yaml@v2.2.0
     secrets: inherit
     with:
+      chart-bump-via-pr: true
       version: ${{ inputs.version }}
       api-versions: monitoring.coreos.com/v1
