@@ -18,7 +18,6 @@ jobs:
       pull-requests: write
       packages: write
     uses: Soli0222/shared-workflows/.github/workflows/release-retry.yaml@v2.2.0
-    secrets: inherit
     with:
       chart-bump-via-pr: true
       version: ${{ inputs.version }}
