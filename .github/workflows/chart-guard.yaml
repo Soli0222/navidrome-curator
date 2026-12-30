@@ -14,4 +14,4 @@ jobs:
     name: Guard chart version
     permissions:
       contents: read
-    uses: Soli0222/shared-workflows/.github/workflows/chart-guard.yaml@v2.2.0
+    uses: Soli0222/shared-workflows/.github/workflows/chart-guard.yaml@v2.2.1
