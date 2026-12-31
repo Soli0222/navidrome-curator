@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/Soli0222/navidrome-curator/compare/v1.1.4...v1.2.0) (2026-12-31)
+
+
+### 新機能
+
+* **ui:** redesign the album library with macOS surfaces ([#58](https://github.com/Soli0222/navidrome-curator/issues/58)) ([0b762ba](https://github.com/Soli0222/navidrome-curator/commit/0b762ba92a5747168c0ea6c58b478833b2e17c55))
+
 ## [1.1.4](https://github.com/Soli0222/navidrome-curator/compare/v1.1.3...v1.1.4) (2026-12-26)
 
 
