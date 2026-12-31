@@ -167,17 +167,38 @@ async function loadStatus() {
 
 function renderIndexStatus() {
   const el = document.getElementById('index-status');
-  el.replaceChildren();
   if (!status) return;
+  const existing = new Map([...el.children].map((row) => [row.dataset.source, row]));
   for (const s of status.sources) {
     let text;
     if (s.building) text = t('index.building', { n: s.scanned });
     else if (s.ready) text = t('index.ready', { time: fmtTime(s.lastSuccess) });
     else text = t('index.never');
-    const line = h('div', {}, `${s.source}: ${text}`);
-    if (s.lastError) line.append(' ', h('span', { class: 'bad', title: s.lastError }, t('index.error', { msg: s.lastError })));
-    else if (!s.up && s.ready) line.append(' ', h('span', { class: 'bad' }, t('source.down')));
-    el.append(line);
+    let row = existing.get(s.source);
+    if (!row) {
+      row = h('div', { class: 'index-row', 'data-source': s.source },
+        h('div', {}, h('strong', {}, s.source), h('div', { class: 'index-note' }), h('div', { class: 'bad' })),
+        h('button', { onclick: () => refreshIndex(s.source) }));
+      el.append(row);
+    }
+    existing.delete(s.source);
+    row.querySelector('.index-note').textContent = text;
+    row.querySelector('.bad').textContent = s.lastError ? t('index.error', { msg: s.lastError })
+      : (!s.up && s.ready ? t('source.down') : '');
+    const button = row.querySelector('button');
+    button.textContent = t('index.refresh');
+    button.setAttribute('aria-label', t('index.refreshSource', { source: s.source }));
+  }
+  for (const row of existing.values()) row.remove();
+}
+
+async function refreshIndex(source) {
+  try {
+    await api('POST', '/api/index/refresh', { source });
+    toast(t('index.refreshStarted'));
+    loadStatus();
+  } catch (e) {
+    showError(e);
   }
 }
 
@@ -188,16 +209,22 @@ function activeJobs() {
 
 // ---------- 状態の表示 ----------
 
-// albumStatus はアルバムの状態を1つにまとめる。カードの帯と色に使う。
-function albumStatus(state, differs) {
-  const running = state.jobs.filter((j) => j.status === 'running').map((j) => j.library);
-  const queued = state.jobs.filter((j) => j.status === 'queued').map((j) => j.library);
-  const diff = (differs || []).filter((l) => state.libraries.includes(l));
-  if (running.length) return { kind: 'run', text: t('ribbon.running'), libs: running };
-  if (queued.length) return { kind: 'queue', text: t('ribbon.queued'), libs: queued };
-  if (diff.length) return { kind: 'warn', text: t('ribbon.differs'), libs: diff };
-  if (state.libraries.length) return { kind: 'ok', text: t('ribbon.added'), libs: state.libraries };
-  return { kind: 'none', text: t('status.notAdded'), libs: [] };
+function albumStatuses(state, differs = []) {
+  const running = new Set(state.jobs.filter((j) => j.status === 'running').map((j) => j.library));
+  const queued = new Set(state.jobs.filter((j) => j.status === 'queued' && !running.has(j.library)).map((j) => j.library));
+  // 再同期中の追加先は、保存済みの版よりもコピーの状態を優先する。
+  const idle = state.libraries.filter((library) => !running.has(library) && !queued.has(library));
+  const groups = [
+    ['running', 'info', [...running]],
+    ['queued', 'info', [...queued]],
+    ['differs', 'warn', idle.filter((library) => differs.includes(library))],
+    ['added', 'ok', idle.filter((library) => !differs.includes(library))],
+  ];
+  const lines = groups.filter(([, , libs]) => libs.length)
+    .map(([key, kind, libs]) => ({ kind, text: t(`status.${key}`, { libs: libs.join(', ') }) }));
+  if (!lines.length) lines.push({ kind: 'muted', text: t('status.notAdded') });
+  if (state.sameIn.length) lines.push({ kind: 'muted', text: t('status.sameIn', { sources: state.sameIn.join(', ') }) });
+  return lines;
 }
 
 function stateBadges(state, isAlbum, differs) {
@@ -265,10 +292,16 @@ class Selection {
 function actionBar(sel, ...controls) {
   const count = h('span', { class: 'count' });
   const clearBtn = h('button', { class: 'link', onclick: () => sel.clear() }, t('common.clearSelection'));
-  const bar = h('div', { class: 'actionbar' }, h('div', { class: 'actionbar-inner' }, count, clearBtn, h('span', { class: 'grow' }), ...controls));
+  const bar = h('div', { class: 'actionbar', hidden: true },
+    h('div', { class: 'actionbar-summary' }, count, clearBtn),
+    h('div', { class: 'actionbar-controls' }, controls));
+  let trigger;
   const update = () => {
+    if (bar.hidden && sel.size) trigger = document.activeElement;
+    const restoreFocus = !sel.size && bar.contains(document.activeElement);
     count.textContent = t('add.selected', { n: sel.size });
-    bar.classList.toggle('empty', sel.size === 0);
+    bar.hidden = sel.size === 0;
+    if (restoreFocus && trigger?.isConnected) trigger.focus();
   };
   update();
   return { el: bar, update };
@@ -284,7 +317,7 @@ function libPicker({ libraries, defaults = [], useDefaults = false }) {
       type: 'checkbox', checked: true,
       onchange: () => { for (const b of boxes.values()) b.disabled = defBox.checked; },
     });
-    el.append(h('label', {}, defBox, t('add.defaults')));
+    el.append(h('label', { class: 'chip' }, defBox, t('add.defaults')));
   }
   for (const name of libraries) {
     const b = h('input', { type: 'checkbox', checked: defaults.includes(name), disabled: useDefaults });
@@ -334,39 +367,28 @@ async function submitJobs(items, libraries) {
 // ---------- カード ----------
 
 // albumCard はジャケット付きのアルバムのカード。update で状態だけを差し替えられる。
-function albumCard({ kind, name, path, ref, label, href, sel, selValue, state, differs, meta, extraRibbon }) {
+function albumCard({ kind, name, path, ref, label, href, sel, selValue, state, differs, meta, extraStatus }) {
   const { title, year } = splitYear(label);
-  const ribbon = h('div', { class: 'ribbon' });
-  const libsEl = h('div', { class: 'card-libs' });
+  const statusEl = h('div', { class: 'card-statuses' });
   const card = h('div', { class: 'card album' });
+  const artwork = cover(kind, name, ref, label);
   const coverLink = href
-    ? h('a', { class: 'cover-link', href, title: path }, cover(kind, name, ref, label), ribbon)
-    : h('div', { class: 'cover-link', title: path }, cover(kind, name, ref, label), ribbon);
+    ? h('a', { class: 'cover-link', href, title: path, tabindex: '-1', 'aria-label': title }, artwork)
+    : artwork;
   card.append(
     coverLink,
     sel ? sel.checkbox(`${name}\u0000${ref}`, selValue, label) : '',
     h('div', { class: 'card-body' },
       href ? h('a', { class: 'card-title', href, title: label }, title) : h('div', { class: 'card-title', title: label }, title),
       h('div', { class: 'card-sub' }, [year, meta].filter(Boolean).join(' · ')),
-      libsEl),
+      statusEl),
   );
   if (sel?.has(`${name}\u0000${ref}`)) card.classList.add('selected');
   const update = (st, diff) => {
-    if (extraRibbon) {
-      ribbon.className = `ribbon ${extraRibbon.kind}`;
-      ribbon.textContent = extraRibbon.text;
-      libsEl.replaceChildren();
-      return;
-    }
-    const s = albumStatus(st, diff);
-    ribbon.className = `ribbon ${s.kind}`;
-    ribbon.textContent = s.kind === 'none' ? '' : s.text;
-    card.dataset.status = s.kind;
-    libsEl.replaceChildren(...st.libraries.map((l) => h('span', {
-      class: (diff || []).includes(l) ? 'lib-chip warn' : 'lib-chip',
-    }, l)), ...(st.sameIn.length ? [h('span', { class: 'lib-chip info', title: t('status.sameIn', { sources: st.sameIn.join(', ') }) }, `≡ ${st.sameIn.join(', ')}`)] : []));
+    const lines = extraStatus !== undefined ? (extraStatus ? [extraStatus] : []) : albumStatuses(st, diff);
+    statusEl.replaceChildren(...lines.map(({ kind, text }) => h('div', { class: `card-status ${kind}` }, text)));
   };
-  update(state || { libraries: [], jobs: [], sameIn: [] }, differs);
+  update(state, differs);
   return { el: card, update };
 }
 
@@ -385,7 +407,9 @@ function searchForm(q = '') {
       const v = input.value.trim();
       if (v) location.hash = `#/search${qs({ q: v })}`;
     },
-  }, input, h('button', { type: 'submit' }, t('search.submit')));
+  }, h('div', { class: 'search-field' }, input),
+  h('button', { type: 'submit', 'aria-label': t('search.submit') },
+    h('span', { class: 'search-button-label' }, t('search.submit'))));
   return { form, input };
 }
 
@@ -426,36 +450,28 @@ function viewBrowse(root, params) {
     },
   }, t('add.submit')));
 
-  const header = h('div', { class: 'toolbar' });
-  const body = h('div');
   const search = searchForm();
-  root.replaceChildren(h('div', { class: 'view-head' }, intro('intro.browse'), search.form), header, body, bar.el);
-
   const srcSelect = h('select', {
     'aria-label': t('browse.source'),
     onchange: (e) => { location.hash = `#/browse${qs({ source: e.target.value })}`; },
   }, sources.map((s) => h('option', { value: s.source, selected: s.source === source }, s.source)));
+  const tools = h('div', { class: 'browse-tools' },
+    h('div', { class: 'source-tools' }, srcSelect), search.form);
+  const crumbs = h('nav', { class: 'crumbs', 'aria-label': t('nav.breadcrumb'), hidden: true });
+  const body = h('div');
+  root.replaceChildren(tools, crumbs, body, intro('intro.browse'), bar.el);
 
-  function renderHeader() {
-    const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'breadcrumb' });
-    (data?.breadcrumbs || [{ name: source, ref: '' }]).forEach((c, i) => {
-      if (i > 0) crumbs.append(h('span', { class: 'sep' }, '›'));
-      crumbs.append(h('a', { href: `#/browse${qs({ source, ref: c.ref })}` }, c.name));
+  function renderCrumbs() {
+    const trail = data?.breadcrumbs || [];
+    crumbs.hidden = trail.length < 2;
+    crumbs.replaceChildren();
+    trail.forEach((c, i) => {
+      if (i > 0) crumbs.append(h('span', { class: 'sep', 'aria-hidden': 'true' }, '›'));
+      const last = i === trail.length - 1;
+      crumbs.append(last
+        ? h('span', { 'aria-current': 'page' }, c.name)
+        : h('a', { href: `#/browse${qs({ source, ref: c.ref })}` }, c.name));
     });
-    header.replaceChildren(
-      h('label', {}, `${t('browse.source')}: `, srcSelect),
-      crumbs,
-      h('span', { class: 'grow' }),
-      h('button', {
-        onclick: async () => {
-          try {
-            await api('POST', '/api/index/refresh', { source });
-            toast(t('index.refreshStarted'));
-            loadStatus();
-          } catch (e) { showError(e); }
-        },
-      }, t('index.refresh')),
-    );
   }
 
   function register(r, update) {
@@ -487,25 +503,28 @@ function viewBrowse(root, params) {
     return c.el;
   }
 
+  const artistFilter = h('input', {
+    type: 'search', id: 'artist-filter', placeholder: t('browse.filterArtists'), 'aria-label': t('browse.filterArtists'),
+    oninput: (e) => {
+      filter = e.target.value;
+      renderArtists();
+    },
+  });
+  const artistsBody = h('div');
+  const artistCount = h('span', { class: 'muted small' });
+  const rootAlbums = h('div');
+
   // source の直下: アーティストの一覧
   function renderArtists() {
+    cards.clear();
+    sel.resetBoxes();
     const albumsHere = data.dirs.filter((d) => d.isAlbum);
     const artists = data.dirs.filter((d) => !d.isAlbum);
     const f = filter.toLowerCase();
     const shown = artists.filter((d) => !f || d.name.toLowerCase().includes(f));
-    const filterInput = h('input', {
-      type: 'search', id: 'artist-filter', value: filter, placeholder: t('browse.filterArtists'),
-      oninput: (e) => {
-        filter = e.target.value;
-        renderArtists();
-        const el = document.getElementById('artist-filter');
-        el.focus();
-        el.setSelectionRange(filter.length, filter.length);
-      },
-    });
     const tiles = shown.map((d) => {
       const tile = h('div', { class: 'card artist' },
-        h('a', { class: 'cover-link', href: `#/browse${qs({ source, ref: d.ref })}` }, mosaic(source, d.covers || [], d.name)),
+        h('a', { class: 'cover-link', href: `#/browse${qs({ source, ref: d.ref })}`, tabindex: '-1', 'aria-label': d.name }, mosaic(source, d.covers || [], d.name)),
         sel.checkbox(`${source}\u0000${d.ref}`, { source, ref: d.ref }, d.name),
         h('div', { class: 'card-body' },
           h('a', { class: 'card-title', href: `#/browse${qs({ source, ref: d.ref })}`, title: d.name }, d.name),
@@ -516,12 +535,9 @@ function viewBrowse(root, params) {
       if (sel.has(`${source}\u0000${d.ref}`)) tile.classList.add('selected');
       return tile;
     });
-    body.replaceChildren(
-      section(t('browse.artists'), t('browse.artistsCount', { n: artists.length }),
-        shown.length ? grid(tiles) : h('div', { class: 'muted' }, t('browse.empty')),
-        filterInput),
-      albumsHere.length ? section(t('browse.albums'), '', grid(albumsHere.map((a) => card(a, a.name)))) : '',
-    );
+    artistCount.textContent = t('browse.artistsCount', { n: shown.length });
+    artistsBody.replaceChildren(shown.length ? grid(tiles) : h('div', { class: 'muted' }, t('browse.empty')));
+    rootAlbums.replaceChildren(albumsHere.length ? section(t('browse.albums'), '', grid(albumsHere.map((a) => card(a, a.name)))) : '');
   }
 
   // アーティストなど、アルバムでないディレクトリ
@@ -542,11 +558,14 @@ function viewBrowse(root, params) {
     const parts = [
       h('div', { class: 'page-head' },
         h('h2', {}, baseName(data.path)),
-        h('div', { class: 'muted' }, t('browse.artistMeta', { n: total, added }))),
+        h('span', { class: 'muted small' }, t('browse.artistMeta', { n: total, added })),
+        direct.length && !groups.length ? selectAll(direct) : ''),
     ];
     if (direct.length) {
-      parts.push(section(t('browse.albums'), t('browse.albumsCount', { n: direct.length }),
-        grid(direct.map((a) => card(a, a.name))), selectAll(direct)));
+      const albums = grid(direct.map((a) => card(a, a.name)));
+      parts.push(groups.length
+        ? section(t('browse.albums'), t('browse.albumsCount', { n: direct.length }), albums, selectAll(direct))
+        : albums);
     }
     for (const g of groups) {
       parts.push(section(
@@ -574,7 +593,7 @@ function viewBrowse(root, params) {
       lines.push(h('div', {}, t('browse.compare', { files: cmp.stats.files, size: fmtBytes(cmp.stats.bytes) })));
       for (const l of cmp.libraries) {
         if (!l.stats) continue;
-        lines.push(h('div', { class: l.differs ? 'error-text' : 'muted' },
+        lines.push(h('div', { class: l.differs ? 'warn' : 'muted' },
           t('browse.compareLib', { lib: l.library, files: l.stats.files, size: fmtBytes(l.stats.bytes) })));
       }
     }
@@ -612,7 +631,7 @@ function viewBrowse(root, params) {
   }
 
   function render() {
-    renderHeader();
+    renderCrumbs();
     cards.clear();
     sel.resetBoxes();
     if (!data) {
@@ -620,14 +639,19 @@ function viewBrowse(root, params) {
       return;
     }
     if (data.isAlbum && ref) {
-      bar.el.hidden = true;
       renderAlbum(null);
       compared.delete(ref);
       compare(ref, data.state);
       return;
     }
-    bar.el.hidden = false;
-    if (!ref) renderArtists(); else renderGroups();
+    if (!ref) {
+      body.replaceChildren(h('section', { class: 'group' },
+        h('div', { class: 'group-head' },
+          h('h2', {}, t('browse.artists')), artistCount, h('span', { class: 'grow' }), artistFilter),
+        artistsBody),
+      rootAlbums);
+      renderArtists();
+    } else renderGroups();
   }
 
   async function load() {
@@ -656,11 +680,12 @@ function viewBrowse(root, params) {
       return;
     }
     if (!ref) {
-      renderArtists();
+      if (!sel.size && !artistsBody.contains(document.activeElement) && !rootAlbums.contains(document.activeElement)) renderArtists();
       return;
     }
     for (const dir of data.dirs) {
       for (const a of dir.isAlbum ? [dir] : (dir.albums || [])) {
+        compare(a.ref, a.state);
         for (const u of cards.get(a.ref) || []) u(a.state);
       }
     }
@@ -707,10 +732,7 @@ function viewSearch(root, params) {
     h('div', { class: 'toolbar' }, h('a', { href: '#/browse' }, `‹ ${t('search.back')}`)),
     results, bar.el);
   input.focus();
-  if (!q) {
-    bar.el.hidden = true;
-    return () => {};
-  }
+  if (!q) return () => {};
 
   async function load() {
     let res;
@@ -875,15 +897,15 @@ function viewLibraries(root, params) {
     if (!shown.length) parts.push(h('div', { class: 'muted' }, t('lib.noAlbums')));
     for (const [artist, items] of groups) {
       parts.push(section(artist || name, t('browse.albumsCount', { n: items.length }), grid(items.map((a) => {
-        const ribbon = a.job
-          ? { kind: a.job.status === 'running' ? 'run' : 'queue', text: t(`jobs.status.${a.job.status}`) }
+        const albumStatus = a.job
+          ? { kind: 'info', text: t(`jobs.status.${a.job.status}`) }
           : (a.orphan ? { kind: 'warn', text: t('lib.orphan') } : null);
         const href = a.sources.length ? `#/browse${qs({ source: a.sources[0], ref: a.ref })}` : '';
         const c = albumCard({
           kind: 'library', name, path: a.path, ref: a.ref, label: baseName(a.path), href,
           sel: a.job ? null : sel, selValue: a.ref,
           meta: `${t('lib.tracks', { n: a.stats.tracks })} · ${fmtBytes(a.stats.bytes)}`,
-          extraRibbon: ribbon || { kind: 'none', text: '' },
+          extraStatus: albumStatus,
         });
         return c.el;
       }))));
@@ -1147,11 +1169,30 @@ function parseHash() {
 function renderNav(active) {
   const nav = document.getElementById('nav');
   const current = routes[active]?.navAs || active;
-  nav.replaceChildren(...Object.entries(routes).filter(([, r]) => !r.navAs).map(([name, r]) => {
-    const a = h('a', { href: `#/${name}`, class: name === current ? 'active' : '' }, t(r.label));
-    if (name === 'jobs' && activeJobs() > 0) a.append(h('span', { class: 'nav-pill' }, String(activeJobs())));
-    return a;
-  }));
+  nav.setAttribute('aria-label', t('nav.label'));
+  if (!nav.firstElementChild) {
+    for (const [name, r] of Object.entries(routes)) {
+      if (r.navAs) continue;
+      nav.append(h('a', { href: `#/${name}`, 'data-route': name },
+        h('span', { class: 'nav-label' }), h('span', { class: 'nav-label-short' }),
+        name === 'jobs' ? h('span', { id: 'nav-jobs-count', class: 'nav-pill' }) : ''));
+    }
+  }
+  for (const link of nav.children) {
+    const name = link.dataset.route;
+    link.querySelector('.nav-label').textContent = t(routes[name].label);
+    link.querySelector('.nav-label-short').textContent = t(`${routes[name].label}.short`);
+    if (name === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  updateJobsCount();
+}
+
+function updateJobsCount() {
+  const pill = document.getElementById('nav-jobs-count');
+  const count = activeJobs();
+  pill.hidden = !count;
+  pill.textContent = count || '';
 }
 
 function route() {
@@ -1163,26 +1204,46 @@ function route() {
   cleanup = routes[name].view(view, params) || (() => {});
 }
 
-function initLang() {
+function initSettings() {
+  const settings = document.querySelector('.settings');
+  const summary = settings.querySelector('summary');
+  const translate = () => {
+    document.documentElement.lang = lang();
+    document.getElementById('settings-label').textContent = t('settings.label');
+    document.getElementById('lang-label').textContent = t('lang.label');
+    document.getElementById('index-heading').textContent = t('index.label');
+  };
   const sel = document.getElementById('lang');
   sel.replaceChildren(...languages.map((l) => h('option', { value: l.code, selected: l.code === lang() }, l.label)));
   sel.addEventListener('change', () => {
     setLang(sel.value);
-    document.documentElement.lang = sel.value;
+    translate();
     renderIndexStatus();
     route();
   });
-  document.documentElement.lang = lang();
+  settings.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && settings.open) {
+      settings.open = false;
+      summary.focus();
+    }
+  });
+  settings.addEventListener('focusout', (event) => {
+    if (event.relatedTarget && !settings.contains(event.relatedTarget)) settings.open = false;
+  });
+  document.addEventListener('click', (event) => {
+    if (!settings.contains(event.target)) settings.open = false;
+  });
+  translate();
 }
 
 async function main() {
-  initLang();
+  initSettings();
   await loadStatus();
   window.addEventListener('hashchange', route);
   route();
   setInterval(async () => {
     await loadStatus();
-    renderNav(parseHash().name);
+    updateJobsCount();
   }, 3000);
 }
 
